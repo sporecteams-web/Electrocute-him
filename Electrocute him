@@ -1,0 +1,731 @@
+```html
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>在手術室裡想電擊就電擊｜OR DEFIB + CPR</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@500;700;900&family=Noto+Sans+TC:wght@500;700;900&display=swap');
+    body {
+      font-family: 'Inter', 'Noto Sans TC', system-ui, sans-serif;
+      background-color: #050a0e;
+      color: #e2e8f0;
+      user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+    @keyframes shake {
+      0%, 100% { transform: translate(0, 0); }
+      20% { transform: translate(-7px, 4px); }
+      40% { transform: translate(7px, -5px); }
+      60% { transform: translate(-5px, -3px); }
+      80% { transform: translate(5px, 4px); }
+    }
+    .shake { animation: shake 0.22s ease-in-out; }
+    @keyframes bumpDown {
+      0% { transform: translateY(0); }
+      40% { transform: translateY(6px) scale(0.985); }
+      100% { transform: translateY(0); }
+    }
+    .bump { animation: bumpDown 0.14s ease-out; }
+    @keyframes flashWhite {
+      0% { opacity: 0.85; }
+      100% { opacity: 0; }
+    }
+    .flash-overlay { animation: flashWhite 0.2s ease-out forwards; }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col items-center justify-center p-3 sm:p-5">
+
+  <!-- Shock Flash Overlay -->
+  <div id="flash" class="hidden fixed inset-0 z-50 bg-cyan-100 pointer-events-none"></div>
+
+  <!-- Main Mobile-First Game Shell -->
+  <main id="game-shell" class="w-full max-w-md rounded-3xl bg-[#0b1318] border border-emerald-900/60 shadow-2xl overflow-hidden flex flex-col">
+
+    <!-- Header -->
+    <header class="px-4 py-3 bg-[#070e12] border-b border-slate-800 flex items-center justify-between">
+      <div>
+        <h1 class="text-sm sm:text-base font-black tracking-tight text-emerald-300">在手術室裡想電擊就電擊</h1>
+        <p id="sub-status" class="text-[11px] text-slate-400">VF/VT 電擊・平坦線 CPR 壓胸・救回 5 次通關</p>
+      </div>
+      <div class="flex items-center gap-1.5">
+        <button id="btn-sound" type="button" class="px-2.5 py-1 rounded-lg bg-slate-800 text-[11px] font-bold text-slate-200 border border-slate-700">🔊 開</button>
+        <button id="btn-reset" type="button" class="px-2.5 py-1 rounded-lg bg-slate-800 text-[11px] font-bold text-slate-200 border border-slate-700">重來</button>
+      </div>
+    </header>
+
+    <!-- Live Attending & Nurse Reaction Stage -->
+    <div id="stage-box" class="px-4 py-3 bg-slate-950/70 border-b border-slate-800/80 flex items-center justify-between gap-2">
+      <div class="flex items-center gap-2 min-w-0">
+        <div id="npc-emoji" class="w-11 h-11 rounded-2xl bg-slate-900 border border-slate-700 flex items-center justify-center text-2xl shrink-0">👨‍⚕️</div>
+        <div class="min-w-0">
+          <div id="npc-name" class="text-[10px] font-bold uppercase tracking-wider text-emerald-400">主治醫師</div>
+          <div id="npc-line" class="text-xs font-bold text-white leading-snug">病人心跳正常，雙手先放開別亂壓喔。</div>
+        </div>
+      </div>
+      <div class="text-right shrink-0">
+        <div id="ui-combo-label" class="text-[10px] text-slate-400">電擊 / 壓胸</div>
+        <div id="ui-counts" class="text-sm font-black text-amber-300 tabular-nums">0 / 0</div>
+      </div>
+    </div>
+
+    <!-- Boss HP Bar (Hidden until Chaos Twist!) -->
+    <div id="boss-wrap" class="hidden px-4 py-2.5 bg-rose-950/80 border-b border-rose-500/40">
+      <div class="flex items-center justify-between text-[11px] font-black text-rose-200 mb-1">
+        <span id="ui-boss-name">🦠 隱藏魔王：院內超級抗藥菌大軍</span>
+        <span id="ui-boss-hp" class="tabular-nums">100%</span>
+      </div>
+      <div class="w-full h-3 rounded-full bg-slate-950 overflow-hidden border border-rose-500/40">
+        <div id="bar-boss" class="h-full bg-gradient-to-r from-rose-500 to-amber-400 transition-all duration-100" style="width: 100%"></div>
+      </div>
+    </div>
+
+    <!-- CPR Progress Bar (Visible on Asystole) -->
+    <div id="cpr-wrap" class="hidden px-4 py-2 bg-sky-950/70 border-b border-sky-500/40">
+      <div class="flex items-center justify-between text-[11px] font-black text-sky-200 mb-1">
+        <span>🫀 高品質 CPR 壓胸進度（連續按壓復甦）</span>
+        <span id="ui-cpr-count" class="tabular-nums">0 / 6</span>
+      </div>
+      <div class="w-full h-2.5 rounded-full bg-slate-950 overflow-hidden border border-sky-500/40">
+        <div id="bar-cpr" class="h-full bg-gradient-to-r from-sky-400 to-emerald-400 transition-all duration-100" style="width: 0%"></div>
+      </div>
+    </div>
+
+    <!-- ECG Live Monitor Canvas -->
+    <div class="relative w-full h-44 sm:h-48 bg-[#020806]">
+      <canvas id="ecg-canvas" class="w-full h-full block"></canvas>
+      <div class="absolute top-2.5 left-3 flex items-center gap-2">
+        <span id="ui-rhythm-badge" class="px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/40 text-[11px] font-black text-emerald-300">NSR 正常心律</span>
+        <span id="ui-timer" class="text-[11px] font-mono text-slate-400 tabular-nums">0.0s</span>
+      </div>
+      <div class="absolute top-2.5 right-3 text-right">
+        <div id="ui-hr" class="text-2xl font-black text-emerald-400 leading-none tabular-nums">78</div>
+        <div class="text-[9px] text-emerald-500/80 font-bold">BPM</div>
+      </div>
+      <div id="ui-action-hint" class="hidden absolute bottom-2 left-1/2 -translate-x-1/2 px-3 py-1 rounded-full text-white text-[11px] font-black animate-pulse shadow-lg whitespace-nowrap"></div>
+    </div>
+
+    <!-- Mini Telemetry -->
+    <div class="px-4 py-2.5 grid grid-cols-3 gap-2 bg-[#070e12] border-t border-slate-800 text-center">
+      <div>
+        <div class="text-[10px] text-slate-400">病人穩定度</div>
+        <div id="ui-patient" class="text-sm font-black text-emerald-300 tabular-nums">100%</div>
+      </div>
+      <div>
+        <div class="text-[10px] text-slate-400">主任理智線</div>
+        <div id="ui-sanity" class="text-sm font-black text-amber-300 tabular-nums">5 / 5</div>
+      </div>
+      <div>
+        <div class="text-[10px] text-slate-400">成功搶救</div>
+        <div id="ui-saves" class="text-sm font-black text-sky-300 tabular-nums">0 / 5</div>
+      </div>
+    </div>
+
+    <!-- Dual Big ACLS Buttons: Shock + CPR -->
+    <div class="p-4 bg-[#0b1318] flex flex-col gap-2.5">
+      <div class="grid grid-cols-2 gap-3">
+        <button id="btn-shock" type="button" class="py-5 sm:py-6 px-2 rounded-2xl bg-gradient-to-b from-amber-400 via-orange-500 to-rose-600 hover:brightness-110 active:scale-[0.96] text-slate-950 font-black text-lg sm:text-xl tracking-wide shadow-[0_6px_0_#7f1d1d,0_10px_22px_rgba(244,63,94,0.35)] active:shadow-[0_2px_0_#7f1d1d] transition flex flex-col items-center justify-center gap-0.5">
+          <span>⚡ 電擊！</span>
+          <span id="shock-sub" class="text-[10px] font-black text-slate-900/80">200J (VF/VT)</span>
+        </button>
+
+        <button id="btn-cpr" type="button" class="py-5 sm:py-6 px-2 rounded-2xl bg-gradient-to-b from-sky-300 via-cyan-500 to-blue-700 hover:brightness-110 active:scale-[0.96] text-slate-950 font-black text-lg sm:text-xl tracking-wide shadow-[0_6px_0_#1e3a8a,0_10px_22px_rgba(14,165,233,0.3)] active:shadow-[0_2px_0_#1e3a8a] transition flex flex-col items-center justify-center gap-0.5">
+          <span>🫀 壓胸 CPR</span>
+          <span id="cpr-sub" class="text-[10px] font-black text-slate-900/80">平坦線救命</span>
+        </button>
+      </div>
+      <p id="bottom-tip" class="text-center text-[11px] text-slate-500">
+        救回 5 次算正經通關；亂電或亂壓醒病人把主任逼瘋會有神展開…
+      </p>
+    </div>
+  </main>
+
+  <!-- Result Overlay -->
+  <div id="modal-end" class="hidden fixed inset-0 z-50 bg-slate-950/88 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-sm rounded-3xl bg-[#0c141c] border border-slate-700 p-5 text-center shadow-2xl">
+      <div id="end-emoji" class="text-5xl mb-2">🏆</div>
+      <span id="end-mode-badge" class="inline-block px-2.5 py-0.5 rounded-full text-[11px] font-black bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 mb-2">正經通關</span>
+      <h2 id="end-title" class="text-xl font-black text-white leading-tight"></h2>
+      <p id="end-desc" class="text-xs text-slate-300 mt-2 leading-relaxed"></p>
+
+      <div class="grid grid-cols-4 gap-1.5 my-4 p-3 rounded-xl bg-slate-900 border border-slate-800">
+        <div>
+          <div class="text-[10px] text-slate-400">時間</div>
+          <div id="end-time" class="text-xs font-black text-white tabular-nums">18.4s</div>
+        </div>
+        <div>
+          <div class="text-[10px] text-slate-400">電擊</div>
+          <div id="end-shocks" class="text-xs font-black text-amber-300 tabular-nums">3</div>
+        </div>
+        <div>
+          <div class="text-[10px] text-slate-400">壓胸</div>
+          <div id="end-cprs" class="text-xs font-black text-sky-300 tabular-nums">12</div>
+        </div>
+        <div>
+          <div class="text-[10px] text-slate-400">失誤</div>
+          <div id="end-bad" class="text-xs font-black text-rose-300 tabular-nums">0</div>
+        </div>
+      </div>
+
+      <!-- Collapsible Real ACLS / NCBI Science Note -->
+      <details class="text-left rounded-xl bg-slate-900/70 border border-slate-800 p-3 mb-4 text-[11px]">
+        <summary class="font-bold text-cyan-300 cursor-pointer">📚 偷偷看真實急救科普（ACLS / NCBI）</summary>
+        <p class="text-slate-300 mt-1.5 leading-relaxed">
+          ACLS 核心口訣：只有 <b>VF（心室顫動）</b> 與 <b>無脈性 VT（心室頻脈）</b> 要立刻去顫電擊！遇到 <b>Asystole（平坦線）</b> 或 <b>PEA</b> 不能電擊，必須立刻執行高品質 CPR 壓胸（每分鐘 100–120 下）並給腎上腺素，才有機會把心律救回可電擊的 VF 或恢復自主循環（ROSC）。
+        </p>
+        <a href="https://www.ncbi.nlm.nih.gov/books/NBK499899/" target="_blank" rel="noopener noreferrer" class="inline-block mt-1.5 text-cyan-400 underline">
+          參考來源：NCBI StatPearls — Defibrillation
+        </a>
+      </details>
+
+      <div class="flex flex-col gap-2">
+        <button id="btn-copy-share" type="button" class="w-full py-2.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-black text-xs transition">
+          📋 複製戰績貼去脆（Threads）
+        </button>
+        <button id="btn-again" type="button" class="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs transition">
+          再救一局！
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast" class="hidden fixed bottom-5 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-slate-800 border border-slate-600 text-white text-xs font-bold shadow-xl"></div>
+
+  <script>
+    // =========================================================
+    // Web Audio FX (Pure synthesized)
+    // =========================================================
+    let audioCtx = null;
+    let soundEnabled = true;
+
+    function getCtx() {
+      if (!soundEnabled) return null;
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      return audioCtx;
+    }
+
+    function playBeep(freq = 880, dur = 0.06, type = 'sine', vol = 0.04) {
+      try {
+        const ctx = getCtx();
+        if (!ctx) return;
+        const o = ctx.createOscillator();
+        const g = ctx.createGain();
+        o.type = type;
+        o.frequency.setValueAtTime(freq, ctx.currentTime);
+        g.gain.setValueAtTime(vol, ctx.currentTime);
+        g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + dur);
+        o.connect(g); g.connect(ctx.destination);
+        o.start(); o.stop(ctx.currentTime + dur);
+      } catch (_) {}
+    }
+
+    function playShockFX() {
+      try {
+        const ctx = getCtx();
+        if (!ctx) return;
+        const o = ctx.createOscillator();
+        const g = ctx.createGain();
+        o.type = 'sawtooth';
+        o.frequency.setValueAtTime(170, ctx.currentTime);
+        o.frequency.exponentialRampToValueAtTime(42, ctx.currentTime + 0.18);
+        g.gain.setValueAtTime(0.22, ctx.currentTime);
+        g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.2);
+        o.connect(g); g.connect(ctx.destination);
+        o.start(); o.stop(ctx.currentTime + 0.21);
+      } catch (_) {}
+    }
+
+    function playCprThump() {
+      try {
+        const ctx = getCtx();
+        if (!ctx) return;
+        const o = ctx.createOscillator();
+        const g = ctx.createGain();
+        o.type = 'triangle';
+        o.frequency.setValueAtTime(125, ctx.currentTime);
+        o.frequency.exponentialRampToValueAtTime(46, ctx.currentTime + 0.09);
+        g.gain.setValueAtTime(0.2, ctx.currentTime);
+        g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.1);
+        o.connect(g); g.connect(ctx.destination);
+        o.start(); o.stop(ctx.currentTime + 0.11);
+      } catch (_) {}
+    }
+
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.remove('hidden');
+      setTimeout(() => el.classList.add('hidden'), 2200);
+    }
+
+    // =========================================================
+    // Game State
+    // =========================================================
+    const SAVE_GOAL = 5;
+    const CPR_NEEDED = 6;
+
+    const state = {
+      mode: 'normal', // 'normal' | 'boss' | 'done'
+      rhythm: 'NSR',  // 'NSR' | 'VF' | 'VT' | 'ASYSTOLE'
+      rhythmTimer: 0,
+      elapsed: 0,
+      shocks: 0,
+      cprs: 0,
+      cprProg: 0,
+      badActions: 0,
+      saves: 0,
+      patientHp: 100,
+      sanity: 5,
+      bossHp: 100,
+      bossPhase2: false,
+      bossCombo: 0,
+      lastBeat: 0,
+      shareText: ''
+    };
+
+    const ANGRY_LINES = [
+      { emoji: '🤨', name: '主治醫師', line: '欸！人家心跳好好的，你在幹嘛啦？！' },
+      { emoji: '😰', name: '刷手護理師', line: '學長……病人剛剛醒來瞪了你一眼！' },
+      { emoji: '😡', name: '主治醫師', line: '把雙手給我舉起來！！保險沒保這個！！' },
+      { emoji: '🤯', name: '麻醉科醫師', line: '完蛋，手術室的燈怎麼突然變紅了！？' },
+      { emoji: '👹', name: '系統警報', line: '蛤？亂電又亂壓，把院內超級抗藥菌吵醒了！' }
+    ];
+
+    function setNpc(emoji, name, line, nameColor = 'text-emerald-400') {
+      document.getElementById('npc-emoji').textContent = emoji;
+      const nm = document.getElementById('npc-name');
+      nm.textContent = name;
+      nm.className = `text-[10px] font-bold uppercase tracking-wider ${nameColor}`;
+      document.getElementById('npc-line').textContent = line;
+    }
+
+    function triggerShake() {
+      const shell = document.getElementById('game-shell');
+      shell.classList.remove('shake');
+      void shell.offsetWidth;
+      shell.classList.add('shake');
+    }
+
+    function triggerBump() {
+      const shell = document.getElementById('game-shell');
+      shell.classList.remove('bump');
+      void shell.offsetWidth;
+      shell.classList.add('bump');
+    }
+
+    function flashScreen(colorClass = 'bg-cyan-100') {
+      const f = document.getElementById('flash');
+      f.className = `fixed inset-0 z-50 ${colorClass} pointer-events-none flash-overlay`;
+      void f.offsetWidth;
+      setTimeout(() => f.classList.add('hidden'), 210);
+    }
+
+    function resetGame() {
+      state.mode = 'normal';
+      state.rhythm = 'NSR';
+      state.rhythmTimer = 2.8;
+      state.elapsed = 0;
+      state.shocks = 0;
+      state.cprs = 0;
+      state.cprProg = 0;
+      state.badActions = 0;
+      state.saves = 0;
+      state.patientHp = 100;
+      state.sanity = 5;
+      state.bossHp = 100;
+      state.bossPhase2 = false;
+      state.bossCombo = 0;
+
+      document.getElementById('boss-wrap').classList.add('hidden');
+      document.getElementById('cpr-wrap').classList.add('hidden');
+      document.getElementById('modal-end').classList.add('hidden');
+      document.getElementById('shock-sub').textContent = '200J (VF/VT)';
+      document.getElementById('cpr-sub').textContent = '平坦線救命';
+      document.getElementById('ui-combo-label').textContent = '電擊 / 壓胸';
+      document.getElementById('sub-status').textContent = 'VF/VT 電擊・平坦線 CPR 壓胸・救回 5 次通關';
+      setNpc('👨‍⚕️', '主治醫師', '病人心跳正常，雙手先放開別亂壓喔。');
+      updateUI();
+    }
+
+    function updateUI() {
+      document.getElementById('ui-counts').textContent = state.mode === 'boss'
+        ? `${state.bossCombo} COMBO!`
+        : `${state.shocks} / ${state.cprs}`;
+      document.getElementById('ui-timer').textContent = `${state.elapsed.toFixed(1)}s`;
+      document.getElementById('ui-patient').textContent = `${Math.max(0, Math.round(state.patientHp))}%`;
+      document.getElementById('ui-sanity').textContent = `${Math.max(0, state.sanity)} / 5`;
+      document.getElementById('ui-saves').textContent = `${state.saves} / ${SAVE_GOAL}`;
+
+      const badge = document.getElementById('ui-rhythm-badge');
+      const hr = document.getElementById('ui-hr');
+      const hint = document.getElementById('ui-action-hint');
+      const cprWrap = document.getElementById('cpr-wrap');
+
+      if (state.mode === 'boss') {
+        badge.textContent = state.bossPhase2 ? '🔥 狂暴第二階段' : '⚡ 魔王決戰波形';
+        badge.className = 'px-2 py-0.5 rounded bg-rose-600/30 border border-rose-400 text-[11px] font-black text-rose-200';
+        hr.textContent = '999';
+        hr.className = 'text-2xl font-black text-rose-400 leading-none tabular-nums';
+        hint.classList.add('hidden');
+        cprWrap.classList.add('hidden');
+        document.getElementById('ui-boss-hp').textContent = `${Math.max(0, Math.round(state.bossHp))}%`;
+        document.getElementById('bar-boss').style.width = `${Math.max(0, state.bossHp)}%`;
+        return;
+      }
+
+      if (state.rhythm === 'NSR') {
+        badge.textContent = 'NSR 正常心律';
+        badge.className = 'px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/40 text-[11px] font-black text-emerald-300';
+        hr.textContent = String(74 + Math.floor(Math.random() * 6));
+        hr.className = 'text-2xl font-black text-emerald-400 leading-none tabular-nums';
+        hint.classList.add('hidden');
+        cprWrap.classList.add('hidden');
+      } else if (state.rhythm === 'VF') {
+        badge.textContent = 'VF 心室顫動（電擊）';
+        badge.className = 'px-2 py-0.5 rounded bg-rose-500/25 border border-rose-400 text-[11px] font-black text-rose-300';
+        hr.textContent = '---';
+        hr.className = 'text-2xl font-black text-rose-400 leading-none tabular-nums';
+        hint.textContent = '⚡ 可電擊心律！快按左邊電擊！';
+        hint.className = 'absolute bottom-2 left-1/2 -translate-x-1/2 px-3 py-1 rounded-full bg-rose-600/95 text-white text-[11px] font-black animate-pulse shadow-lg whitespace-nowrap';
+        cprWrap.classList.add('hidden');
+      } else if (state.rhythm === 'VT') {
+        badge.textContent = 'VT 心室頻脈（電擊）';
+        badge.className = 'px-2 py-0.5 rounded bg-amber-500/25 border border-amber-400 text-[11px] font-black text-amber-300';
+        hr.textContent = '196';
+        hr.className = 'text-2xl font-black text-amber-400 leading-none tabular-nums';
+        hint.textContent = '⚡ 無脈性 VT！快按電擊！';
+        hint.className = 'absolute bottom-2 left-1/2 -translate-x-1/2 px-3 py-1 rounded-full bg-amber-600/95 text-white text-[11px] font-black animate-pulse shadow-lg whitespace-nowrap';
+        cprWrap.classList.add('hidden');
+      } else {
+        badge.textContent = 'Asystole 平坦線（快壓 CPR）';
+        badge.className = 'px-2 py-0.5 rounded bg-sky-500/25 border border-sky-400 text-[11px] font-black text-sky-200';
+        hr.textContent = '0';
+        hr.className = 'text-2xl font-black text-slate-400 leading-none tabular-nums';
+        hint.textContent = '🫀 不可電擊！快連按 CPR 壓胸！';
+        hint.className = 'absolute bottom-2 left-1/2 -translate-x-1/2 px-3 py-1 rounded-full bg-sky-600/95 text-white text-[11px] font-black animate-pulse shadow-lg whitespace-nowrap';
+        cprWrap.classList.remove('hidden');
+        document.getElementById('ui-cpr-count').textContent = `${state.cprProg} / ${CPR_NEEDED}`;
+        document.getElementById('bar-cpr').style.width = `${Math.min(100, (state.cprProg / CPR_NEEDED) * 100)}%`;
+      }
+    }
+
+    function pickNextRhythm() {
+      const pool = ['NSR', 'VF', 'ASYSTOLE', 'VT', 'ASYSTOLE', 'VF'];
+      let next = pool[Math.floor(Math.random() * pool.length)];
+      if (next === state.rhythm) next = state.rhythm === 'NSR' ? 'VF' : 'ASYSTOLE';
+      state.rhythm = next;
+      state.cprProg = 0;
+      const speedUp = Math.max(0.6, 1 - state.saves * 0.08);
+      state.rhythmTimer = next === 'NSR'
+        ? (2.2 + Math.random() * 1.2) * speedUp
+        : next === 'ASYSTOLE'
+          ? 5.2
+          : (2.9 + Math.random() * 1.2) * speedUp;
+      updateUI();
+    }
+
+    function triggerBossMode() {
+      state.mode = 'boss';
+      state.bossHp = 100;
+      state.bossPhase2 = false;
+      state.bossCombo = 0;
+      document.getElementById('boss-wrap').classList.remove('hidden');
+      document.getElementById('cpr-wrap').classList.add('hidden');
+      document.getElementById('ui-boss-name').textContent = '🦠 隱藏魔王：院內超級抗藥菌大軍';
+      document.getElementById('ui-combo-label').textContent = '狂暴連擊';
+      document.getElementById('shock-sub').textContent = '狂轟大魔王！';
+      document.getElementById('cpr-sub').textContent = '踩扁超級細菌！';
+      document.getElementById('sub-status').textContent = '劇情神展開！電擊＋CPR 雙鍵狂按打爆大魔王！';
+      playBeep(210, 0.35, 'sawtooth', 0.14);
+      setNpc('🚨', '全院廣播', '主任昏倒了！院內超級抗藥菌現身，電擊＋壓胸瘋狂雙按！！', 'text-rose-400');
+      updateUI();
+    }
+
+    function finishGame(type) {
+      state.mode = 'done';
+      const badge = document.getElementById('end-mode-badge');
+      const emoji = document.getElementById('end-emoji');
+      const title = document.getElementById('end-title');
+      const desc = document.getElementById('end-desc');
+
+      if (type === 'hero') {
+        emoji.textContent = '🩺';
+        badge.textContent = 'ACLS 滿分通關';
+        badge.className = 'inline-block px-2.5 py-0.5 rounded-full text-[11px] font-black bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 mb-2';
+        title.textContent = state.badActions === 0 ? '急診傳奇！雙手就是奇蹟' : '驚險救回病人！ACLS 合格';
+        desc.textContent = state.badActions === 0
+          ? `零失誤完成 ${SAVE_GOAL} 次搶救，電擊與 CPR 節奏精準到主任想挖角你！`
+          : `雖然途中手滑鬧了 ${state.badActions} 次嚇死護理師，但最後還是穩穩把人拉回來了！`;
+        state.shareText = `我在《在手術室裡想電擊就電擊》用 ${state.elapsed.toFixed(1)} 秒救回 5 次病人（電擊 ${state.shocks} 次＋CPR ${state.cprs} 下、失誤 ${state.badActions} 次）！你敢來接班嗎？`;
+      } else if (type === 'fail') {
+        emoji.textContent = '💀';
+        badge.textContent = '搶救失敗';
+        badge.className = 'inline-block px-2.5 py-0.5 rounded-full text-[11px] font-black bg-slate-700 text-slate-200 border border-slate-500 mb-2';
+        title.textContent = '病人先去找華佗了…';
+        desc.textContent = '遇到平坦線太慢壓胸 CPR，穩定度歸零！下次記得 VF/VT 電擊、平坦線狂壓胸。';
+        state.shareText = `我在《在手術室裡想電擊就電擊》手忙腳亂只撐了 ${state.elapsed.toFixed(1)} 秒就被主任請出手術室了💀（電擊 ${state.shocks} / CPR ${state.cprs}）`;
+      } else {
+        emoji.textContent = '🦠';
+        badge.textContent = '隱藏魔王通關';
+        badge.className = 'inline-block px-2.5 py-0.5 rounded-full text-[11px] font-black bg-rose-500/20 text-rose-300 border border-rose-500/40 mb-2';
+        title.textContent = '蛤？我原本只是來值班的啊！';
+        desc.textContent = `把主任逼瘋後突變打爆「院內超級抗藥菌大軍」二階段！共電擊 ${state.shocks} 發＋狂壓 ${state.cprs} 下，全院跳電三天。`;
+        state.shareText = `我原本只想好好 CPR，結果在《在手術室裡想電擊就電擊》把主任逼瘋，神展開用 ${state.elapsed.toFixed(1)} 秒電爆＋壓扁院內超級細菌大魔王（電 ${state.shocks} / 壓 ${state.cprs}）⚡`;
+      }
+
+      document.getElementById('end-time').textContent = `${state.elapsed.toFixed(1)}s`;
+      document.getElementById('end-shocks').textContent = state.shocks;
+      document.getElementById('end-cprs').textContent = state.cprs;
+      document.getElementById('end-bad').textContent = state.badActions;
+      document.getElementById('modal-end').classList.remove('hidden');
+    }
+
+    function hitBoss(dmg, isShock) {
+      state.bossCombo += 1;
+      state.bossHp = Math.max(0, state.bossHp - dmg);
+      if (isShock) { playShockFX(); flashScreen('bg-amber-100'); triggerShake(); }
+      else { playCprThump(); triggerBump(); }
+
+      if (!state.bossPhase2 && state.bossHp <= 50) {
+        state.bossPhase2 = true;
+        document.getElementById('ui-boss-name').textContent = '🔥 二階段：多重抗藥狂暴菌皇';
+        setNpc('😱', '感染科主任', '完蛋了！它開啟多重抗藥護盾進入第二階段，再按快一點！！', 'text-amber-300');
+        playBeep(180, 0.28, 'sawtooth', 0.14);
+      }
+
+      if (state.bossHp <= 0) {
+        updateUI();
+        finishGame('boss');
+        return;
+      }
+      updateUI();
+    }
+
+    function handleMistake(customMsg) {
+      state.badActions += 1;
+      state.sanity = Math.max(0, state.sanity - 1);
+      state.patientHp = Math.max(0, state.patientHp - 10);
+      const idx = Math.min(ANGRY_LINES.length - 1, state.badActions - 1);
+      const r = ANGRY_LINES[idx];
+      setNpc(r.emoji, r.name, customMsg || r.line, 'text-rose-400');
+      if (state.sanity <= 0) {
+        updateUI();
+        setTimeout(triggerBossMode, 220);
+        return true;
+      }
+      if (state.patientHp <= 0) {
+        updateUI();
+        finishGame('fail');
+        return true;
+      }
+      return false;
+    }
+
+    function handleShock() {
+      if (state.mode === 'done') return;
+      state.shocks += 1;
+      if (state.mode === 'boss') {
+        hitBoss(state.bossPhase2 ? 2.6 : 3.4, true);
+        return;
+      }
+
+      playShockFX();
+      flashScreen('bg-cyan-100');
+      triggerShake();
+
+      if (state.rhythm === 'VF' || state.rhythm === 'VT') {
+        state.saves += 1;
+        state.patientHp = Math.min(100, state.patientHp + 12);
+        setNpc('🥹', '主治醫師', `漂亮！！${state.rhythm} 成功電回正常心律！（${state.saves}/${SAVE_GOAL}）`, 'text-emerald-400');
+        playBeep(1040, 0.14, 'triangle', 0.08);
+        if (state.saves >= SAVE_GOAL) { updateUI(); finishGame('hero'); return; }
+        state.rhythm = 'NSR';
+        state.rhythmTimer = 2.0;
+      } else if (state.rhythm === 'ASYSTOLE') {
+        if (handleMistake('平坦線不能電啦！！快按右邊的 CPR 壓胸！！')) return;
+      } else {
+        if (handleMistake()) return;
+      }
+      updateUI();
+    }
+
+    function handleCpr() {
+      if (state.mode === 'done') return;
+      state.cprs += 1;
+      if (state.mode === 'boss') {
+        hitBoss(state.bossPhase2 ? 2.4 : 3.1, false);
+        return;
+      }
+
+      playCprThump();
+      triggerBump();
+
+      if (state.rhythm === 'ASYSTOLE') {
+        state.cprProg += 1;
+        state.patientHp = Math.min(100, state.patientHp + 3);
+        setNpc('💪', '護理師', `節奏很棒！壓胸保持 100-120 下！（${state.cprProg}/${CPR_NEEDED}）`, 'text-sky-300');
+        if (state.cprProg >= CPR_NEEDED) {
+          state.cprProg = 0;
+          state.saves += 1;
+          state.patientHp = Math.min(100, state.patientHp + 15);
+          playBeep(1120, 0.16, 'triangle', 0.08);
+          if (state.saves >= SAVE_GOAL) { updateUI(); finishGame('hero'); return; }
+          if (Math.random() < 0.55) {
+            state.rhythm = 'VF';
+            state.rhythmTimer = 3.2;
+            setNpc('⚡', '主治醫師', `壓出 VF 心室顫動了！快點切換電擊！！（${state.saves}/${SAVE_GOAL}）`, 'text-amber-300');
+          } else {
+            state.rhythm = 'NSR';
+            state.rhythmTimer = 2.2;
+            setNpc('🥹', '主治醫師', `ROSC！恢復自主心跳了！！（${state.saves}/${SAVE_GOAL}）`, 'text-emerald-400');
+          }
+        }
+      } else if (state.rhythm === 'NSR') {
+        if (handleMistake('病人醒著欸！！他尖叫說肋骨要斷了！！')) return;
+      } else {
+        // VF/VT should be shocked primarily
+        setNpc('⚠️', '主治醫師', `現在是 ${state.rhythm}！快按左邊「電擊」比較快！`, 'text-amber-300');
+      }
+      updateUI();
+    }
+
+    // =========================================================
+    // Real-Time ECG Canvas Waveform
+    // =========================================================
+    const canvas = document.getElementById('ecg-canvas');
+    const ctx = canvas.getContext('2d');
+    const samples = [];
+    let phase = 0;
+
+    function resizeCanvas() {
+      const r = canvas.parentElement.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      canvas.width = Math.max(100, Math.floor(r.width * dpr));
+      canvas.height = Math.max(100, Math.floor(r.height * dpr));
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+
+    function nextSample(dt) {
+      phase += dt;
+      if (state.mode === 'boss') {
+        return (Math.random() - 0.5) * 1.9 + Math.sin(phase * (state.bossPhase2 ? 55 : 38)) * 0.65;
+      }
+      if (state.rhythm === 'NSR') {
+        const p = (phase * 1.3) % 1;
+        if (p < 0.08) return Math.sin(p / 0.08 * Math.PI) * 0.16;
+        if (p > 0.16 && p < 0.19) return -0.18;
+        if (p >= 0.19 && p < 0.24) return 0.92;
+        if (p >= 0.24 && p < 0.28) return -0.28;
+        if (p > 0.42 && p < 0.56) return Math.sin((p - 0.42) / 0.14 * Math.PI) * 0.26;
+        return 0;
+      }
+      if (state.rhythm === 'VT') {
+        return Math.sin(phase * 20) * 0.78 + Math.sin(phase * 40) * 0.16;
+      }
+      if (state.rhythm === 'VF') {
+        return Math.sin(phase * 28) * 0.36 + Math.sin(phase * 47) * 0.25 + (Math.random() - 0.5) * 0.45;
+      }
+      return (Math.random() - 0.5) * 0.03;
+    }
+
+    let lastTs = 0;
+    function loop(ts) {
+      if (!lastTs) lastTs = ts;
+      const dt = Math.min(0.05, (ts - lastTs) / 1000);
+      lastTs = ts;
+
+      if (state.mode !== 'done') {
+        state.elapsed += dt;
+        document.getElementById('ui-timer').textContent = `${state.elapsed.toFixed(1)}s`;
+        if (state.mode === 'normal') {
+          state.rhythmTimer -= dt;
+          if (state.rhythm === 'ASYSTOLE') {
+            state.patientHp = Math.max(0, state.patientHp - dt * 5.2);
+            document.getElementById('ui-patient').textContent = `${Math.round(state.patientHp)}%`;
+            if (state.patientHp <= 0) { finishGame('fail'); }
+          }
+          if (state.rhythmTimer <= 0 && state.mode === 'normal') pickNextRhythm();
+          if (state.rhythm === 'NSR' && ts - state.lastBeat > 770) {
+            state.lastBeat = ts;
+            playBeep(880, 0.04, 'sine', 0.02);
+          } else if (state.rhythm === 'ASYSTOLE' && ts - state.lastBeat > 920) {
+            state.lastBeat = ts;
+            playBeep(440, 0.5, 'sine', 0.018);
+          }
+        }
+      }
+
+      const r = canvas.parentElement.getBoundingClientRect();
+      const w = r.width;
+      const h = r.height;
+      const mid = h / 2;
+
+      samples.push(nextSample(dt));
+      const maxPts = Math.floor(w / 2.2);
+      while (samples.length > maxPts) samples.shift();
+
+      ctx.fillStyle = '#020806';
+      ctx.fillRect(0, 0, w, h);
+
+      ctx.strokeStyle = 'rgba(16, 185, 129, 0.1)';
+      ctx.lineWidth = 1;
+      for (let x = 0; x < w; x += 28) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke(); }
+      for (let y = 0; y < h; y += 28) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); }
+
+      const lineColor = state.mode === 'boss' ? (state.bossPhase2 ? '#f59e0b' : '#fb7185')
+        : state.rhythm === 'VF' ? '#f43f5e'
+        : state.rhythm === 'VT' ? '#fbbf24'
+        : state.rhythm === 'ASYSTOLE' ? '#38bdf8'
+        : '#34d399';
+
+      ctx.strokeStyle = lineColor;
+      ctx.lineWidth = 2.6;
+      ctx.shadowColor = lineColor;
+      ctx.shadowBlur = 8;
+      ctx.beginPath();
+      for (let i = 0; i < samples.length; i++) {
+        const x = i * 2.2;
+        const y = mid - samples[i] * (h * 0.34);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+
+      requestAnimationFrame(loop);
+    }
+
+    document.getElementById('btn-shock').addEventListener('click', handleShock);
+    document.getElementById('btn-cpr').addEventListener('click', handleCpr);
+    document.getElementById('btn-reset').addEventListener('click', resetGame);
+    document.getElementById('btn-again').addEventListener('click', resetGame);
+    document.getElementById('btn-sound').addEventListener('click', () => {
+      soundEnabled = !soundEnabled;
+      document.getElementById('btn-sound').textContent = soundEnabled ? '🔊 開' : '🔇 關';
+    });
+    document.getElementById('btn-copy-share').addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(state.shareText);
+        showToast('已複製！快貼到 Threads');
+      } catch (_) {
+        const ta = document.createElement('textarea');
+        ta.value = state.shareText;
+        document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove();
+        showToast('已複製戰績文案！');
+      }
+    });
+
+    window.addEventListener('resize', resizeCanvas);
+    window.addEventListener('load', () => {
+      resizeCanvas();
+      resetGame();
+      requestAnimationFrame(loop);
+    });
+  </script>
+</body>
+</html>
+```
